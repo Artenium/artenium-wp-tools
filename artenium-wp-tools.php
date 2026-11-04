@@ -67,12 +67,17 @@ final class Auto_WebP_Converter {
 		$s = trim( preg_replace( '/[^a-z0-9]+/', '-', $s ), '-' );
 		return '' !== $s ? $s : 'image';
 	}
- 
-	// "Mon_Image-été 2" => "Mon Image été 2"
+
+	// "Mon_Image-été 2.jpg" => "Mon_Image-été 2"
 	private static function make_label( string $original ): string {
-		$name  = pathinfo( $original, PATHINFO_FILENAME );
-		$label = trim( preg_replace( '/[\s_-]+/', ' ', $name ) );
-		return sanitize_text_field( (string) apply_filters( 'awc_label', $label, $original ) );
+		$label = preg_replace( '/\.[^.]+$/', '', wp_basename( $original ) );
+		if ( class_exists( 'Normalizer' ) ) {
+			$normalized = Normalizer::normalize( $label, Normalizer::FORM_C );
+			if ( false !== $normalized ) {
+				$label = $normalized;
+			}
+		}
+		return sanitize_text_field( (string) apply_filters( 'awc_label', trim( $label ), $original ) );
 	}
  
 	private static function url_with_basename( string $url, string $basename ): string {
