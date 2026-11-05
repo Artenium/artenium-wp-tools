@@ -3,7 +3,7 @@
 Plugin Name: Artenium Tools
 Plugin URI:  https://github.com/Artenium/artenium-wp-tools/
 Description: Outils Wordpress artenium nécessaires au bon fonctionnement de votre site web.
-Version:     1.0.5
+Version:     1.0.6
 Author:      Alan
 Author URI:  https://www.artenium.com
 License:     GPL2
@@ -33,6 +33,9 @@ final class Auto_WebP_Converter {
 		// Capture du nom d'origine (upload classique, REST, sideload).
 		add_filter( 'wp_handle_upload_prefilter', [ __CLASS__, 'remember_name' ] );
 		add_filter( 'wp_handle_sideload_prefilter', [ __CLASS__, 'remember_name' ] );
+
+		// Bricks envoie le nom brut ici, avant l'upload réel.
+		add_action( 'wp_ajax_bricks_check_media_filename', [ __CLASS__, 'capture_raw_name' ], 1 );
  
 		// Renommage + conversion.
 		add_filter( 'wp_handle_upload', [ __CLASS__, 'process' ], 10, 2 );
@@ -71,17 +74,41 @@ final class Auto_WebP_Converter {
 	// "Mon_Image-été 2.jpg" => "Mon_Image-été 2"
 	private static function make_label( string $original ): string {
 		$label = preg_replace( '/\.[^.]+$/', '', wp_basename( $original ) );
-		if ( class_exists( 'Normalizer' ) ) {
-			$normalized = Normalizer::normalize( $label, Normalizer::FORM_C );
-			if ( false !== $normalized ) {
-				$label = $normalized;
-			}
-		}
 		return sanitize_text_field( (string) apply_filters( 'awc_label', trim( $label ), $original ) );
 	}
  
 	private static function url_with_basename( string $url, string $basename ): string {
 		return trailingslashit( dirname( $url ) ) . $basename;
+	}
+
+	// NOM BRUT ENVOYÉ PAR BRICKS
+
+	// Clé du transient : utilisateur + slug du nom (identique pour le nom brut et le nom nettoyé par WordPress).
+	private static function raw_key( string $filename ): string {
+		return 'awc_raw_' . md5( get_current_user_id() . self::slugify( pathinfo( $filename, PATHINFO_FILENAME ) ) );
+	}
+
+	// Bricks envoie le nom brut avant l'upload : on le garde 10 minutes.
+	public static function capture_raw_name(): void {
+		if ( ! current_user_can( 'upload_files' ) || empty( $_POST['filename'] ) ) {
+			return;
+		}
+		$raw = sanitize_text_field( wp_unslash( (string) $_POST['filename'] ) );
+		if ( '' === $raw ) {
+			return;
+		}
+		set_transient( self::raw_key( $raw ), $raw, 10 * MINUTE_IN_SECONDS );
+	}
+
+	// Renvoie le nom brut s'il existe, sinon le nom reçu (médiathèque, REST, sites sans Bricks).
+	private static function recover_raw_name( string $received ): string {
+		$key = self::raw_key( $received );
+		$raw = get_transient( $key );
+		if ( ! is_string( $raw ) || '' === $raw ) {
+			return $received;
+		}
+		delete_transient( $key );
+		return $raw;
 	}
  
 	// PIPELINE UPLOAD
@@ -104,6 +131,9 @@ final class Auto_WebP_Converter {
 		if ( '' === $original ) {
 			$original = wp_basename( $upload['file'] );
 		}
+
+		// Récupère le nom brut si Bricks l'a envoyé avant l'upload.
+		$original = self::recover_raw_name( $original );
  
 		$label = self::make_label( $original );
  
