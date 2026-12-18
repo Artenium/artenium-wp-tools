@@ -6,6 +6,8 @@ Informations :
   - la conversion des images JPG, BMP et PNG en WebP lors de l'upload
   - l'insertion du nom de l'image dans les champs "Titre", "Texte alternatif", "Description" et "Légende" de Wordpress
   - le renommage de l'image webP en slug safe pour le web
+  - Badges donnant le type d'item dans les résultats de recherche (Article, Page, Média) via shortcode [post_type_badge] avec CSS dynamique
+  - Gestion d'un système d'exclusion de pages, articles, etc. par champ ACF Vrai/Faux "relevanssi_exclure_page"
 
 Installation :
 
