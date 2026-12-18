@@ -14,6 +14,137 @@ if (!defined('ABSPATH')) exit;
 
 
 //////////////////////////////////////////////////////////////////////////////////
+// ARTENIUM VARNISH / REDIS / OPCACHE PURGE
+//////////////////////////////////////////////////////////////////////////////////
+
+$custom_varnish_host = parse_url(get_site_url(), PHP_URL_HOST);
+
+add_action('admin_bar_menu', function($wp_admin_bar) {
+    if (!current_user_can('manage_options')) return;
+
+    $url = wp_nonce_url(
+        admin_url('admin-post.php?action=custom_varnish_purge'),
+        'custom_varnish_purge_nonce'
+    );
+
+    $wp_admin_bar->add_node([
+        'id'    => 'custom_varnish_purge',
+        'title' => '❌ Vider les caches',
+        'href'  => $url,
+    ]);
+
+    $wp_admin_bar->add_node([
+        'id'     => 'custom_varnish_purge_desc',
+        'parent' => 'custom_varnish_purge',
+        'title'  => 'Vide les caches Varnish, Redis et OPcache',
+        'meta'   => [
+            'class' => 'ab-item-disabled',
+        ],
+    ]);
+
+}, 100);
+
+add_action('admin_post_custom_varnish_purge', function() {
+    if (!current_user_can('manage_options')) {
+        wp_die('Unauthorized');
+    }
+    check_admin_referer('custom_varnish_purge_nonce');
+    global $custom_varnish_host;
+    $messages = [];
+
+    // VARNISH
+    $response = wp_remote_request('http://127.0.0.1/.*', [
+        'method'  => 'PURGE',
+        'headers' => [
+            'Host'           => $custom_varnish_host,
+            'X-Purge-Method' => 'regex',
+        ],
+        'timeout' => 5,
+    ]);
+    if (is_wp_error($response)) {
+        $messages[] = '❌ Varnish : ERREUR — ' . $response->get_error_message();
+    } else {
+        $status = wp_remote_retrieve_response_code($response);
+        if ($status === 200) {
+            $messages[] = '✅ Varnish : OK — HTTP 200';
+        } else {
+            $messages[] = '❌ Varnish : ERREUR — HTTP ' . $status;
+        }
+    }
+
+    // OPCACHE
+    if (function_exists('opcache_reset')) {
+        $opcache_result = opcache_reset();
+        if ($opcache_result) {
+            $messages[] = '✅ OPcache : OK — cache PHP vidé';
+        } else {
+            $messages[] = '❌ OPcache : ERREUR — opcache_reset() a retourné FALSE';
+        }
+    } else {
+        $messages[] = '⚠️ OPcache : INDISPONIBLE — fonction opcache_reset() absente';
+    }
+
+    // REDIS
+    if (function_exists('wp_cache_flush')) {
+        $redis_result = wp_cache_flush();
+        if ($redis_result) {
+            $messages[] = '✅ Redis : OK — cache objet WordPress vidé';
+        } else {
+            $messages[] = '❌ Redis : ERREUR — wp_cache_flush() a retourné FALSE';
+        }
+    } else {
+        $messages[] = '⚠️ Redis : INDISPONIBLE — wp_cache_flush() absente';
+    }
+
+    // MESSAGE FINAL
+    $purge_id = wp_generate_password(12, false);
+    set_transient(
+        'artenium_purge_' . $purge_id,
+        $messages,
+        60
+    );
+    wp_safe_redirect(
+        add_query_arg(
+            'purge_done',
+            $purge_id,
+            wp_get_referer()
+        )
+    );
+    exit;
+});
+
+add_action('admin_notices', function() {
+    if (empty($_GET['purge_done'])) {
+        return;
+    }
+    $purge_id = sanitize_text_field(wp_unslash($_GET['purge_done']));
+    $messages = get_transient('artenium_purge_' . $purge_id);
+    if ($messages === false) {
+        return;
+    }
+    delete_transient('artenium_purge_' . $purge_id);
+    echo '<div class="notice notice-info is-dismissible">';
+    foreach ($messages as $message) {
+        echo '<p>' . esc_html($message) . '</p>';
+    }
+    echo '</div>';
+});
+
+
+
+//////////////////////////////////////////////////////////////////////////////////
+// CACHER REDIS OBJECT CACHE
+//////////////////////////////////////////////////////////////////////////////////
+
+add_action('admin_bar_menu', function ($wp_admin_bar) {
+    $wp_admin_bar->remove_node('redis-cache');
+}, 999);
+add_action('admin_menu', function () {
+    remove_submenu_page('options-general.php', 'redis-cache');
+}, 999);
+
+
+//////////////////////////////////////////////////////////////////////////////////
 // ARTENIUM WEBP CONVERTER / IMAGE RENAMER
 //////////////////////////////////////////////////////////////////////////////////
 
@@ -332,134 +463,47 @@ Auto_WebP_Converter::init();
 
 
 //////////////////////////////////////////////////////////////////////////////////
-// ARTENIUM VARNISH / REDIS / OPCACHE PURGE
+// BADGE DANS RESULTAT DE RECHERCHE
 //////////////////////////////////////////////////////////////////////////////////
 
-$custom_varnish_host = parse_url(get_site_url(), PHP_URL_HOST);
+add_shortcode('post_type_badge', function() {
+    $post_id   = get_the_ID();
+    $post_type = get_post_type($post_id);
 
-add_action('admin_bar_menu', function($wp_admin_bar) {
-    if (!current_user_can('manage_options')) return;
-
-    $url = wp_nonce_url(
-        admin_url('admin-post.php?action=custom_varnish_purge'),
-        'custom_varnish_purge_nonce'
-    );
-
-    $wp_admin_bar->add_node([
-        'id'    => 'custom_varnish_purge',
-        'title' => '❌ Vider les caches',
-        'href'  => $url,
-    ]);
-
-    $wp_admin_bar->add_node([
-        'id'     => 'custom_varnish_purge_desc',
-        'parent' => 'custom_varnish_purge',
-        'title'  => 'Vide les caches Varnish, Redis et OPcache',
-        'meta'   => [
-            'class' => 'ab-item-disabled',
-        ],
-    ]);
-
-}, 100);
-
-add_action('admin_post_custom_varnish_purge', function() {
-    if (!current_user_can('manage_options')) {
-        wp_die('Unauthorized');
-    }
-    check_admin_referer('custom_varnish_purge_nonce');
-    global $custom_varnish_host;
-    $messages = [];
-
-    // VARNISH
-    $response = wp_remote_request('http://127.0.0.1/.*', [
-        'method'  => 'PURGE',
-        'headers' => [
-            'Host'           => $custom_varnish_host,
-            'X-Purge-Method' => 'regex',
-        ],
-        'timeout' => 5,
-    ]);
-    if (is_wp_error($response)) {
-        $messages[] = '❌ Varnish : ERREUR — ' . $response->get_error_message();
+    if ($post_type === 'attachment') {
+        $file_path = get_attached_file($post_id);
+        $ext = $file_path ? strtoupper(pathinfo($file_path, PATHINFO_EXTENSION)) : '';
+        $label = $ext ? $ext : 'Média';
     } else {
-        $status = wp_remote_retrieve_response_code($response);
-        if ($status === 200) {
-            $messages[] = '✅ Varnish : OK — HTTP 200';
-        } else {
-            $messages[] = '❌ Varnish : ERREUR — HTTP ' . $status;
-        }
+        $obj   = get_post_type_object($post_type);
+        $label = $obj ? $obj->labels->singular_name : $post_type;
     }
 
-    // OPCACHE
-    if (function_exists('opcache_reset')) {
-        $opcache_result = opcache_reset();
-        if ($opcache_result) {
-            $messages[] = '✅ OPcache : OK — cache PHP vidé';
-        } else {
-            $messages[] = '❌ OPcache : ERREUR — opcache_reset() a retourné FALSE';
-        }
-    } else {
-        $messages[] = '⚠️ OPcache : INDISPONIBLE — fonction opcache_reset() absente';
-    }
-
-    // REDIS
-    if (function_exists('wp_cache_flush')) {
-        $redis_result = wp_cache_flush();
-        if ($redis_result) {
-            $messages[] = '✅ Redis : OK — cache objet WordPress vidé';
-        } else {
-            $messages[] = '❌ Redis : ERREUR — wp_cache_flush() a retourné FALSE';
-        }
-    } else {
-        $messages[] = '⚠️ Redis : INDISPONIBLE — wp_cache_flush() absente';
-    }
-
-    // MESSAGE FINAL
-    $purge_id = wp_generate_password(12, false);
-    set_transient(
-        'artenium_purge_' . $purge_id,
-        $messages,
-        60
-    );
-    wp_safe_redirect(
-        add_query_arg(
-            'purge_done',
-            $purge_id,
-            wp_get_referer()
-        )
-    );
-    exit;
-});
-
-add_action('admin_notices', function() {
-    if (empty($_GET['purge_done'])) {
-        return;
-    }
-    $purge_id = sanitize_text_field(wp_unslash($_GET['purge_done']));
-    $messages = get_transient('artenium_purge_' . $purge_id);
-    if ($messages === false) {
-        return;
-    }
-    delete_transient('artenium_purge_' . $purge_id);
-    echo '<div class="notice notice-info is-dismissible">';
-    foreach ($messages as $message) {
-        echo '<p>' . esc_html($message) . '</p>';
-    }
-    echo '</div>';
+    return '<span class="badge-post-type badge-' .
+        esc_attr($post_type) .
+        '">' .
+        esc_html($label) .
+        '</span>';
 });
 
 
 
 //////////////////////////////////////////////////////////////////////////////////
-// CACHER REDIS OBJECT CACHE
+// EXCLUSION DE LA RECHERCHE RELEVANSSI PAR CHAMP ACF
 //////////////////////////////////////////////////////////////////////////////////
 
-add_action('admin_bar_menu', function ($wp_admin_bar) {
-    $wp_admin_bar->remove_node('redis-cache');
-}, 999);
-add_action('admin_menu', function () {
-    remove_submenu_page('options-general.php', 'redis-cache');
-}, 999);
+add_filter( 'relevanssi_indexing_restriction', 'artenium_relevanssi_exclude_acf' );
+function artenium_relevanssi_exclude_acf( $restriction ) {
+	global $wpdb;
+	$restriction['mysql'] .= " AND post.ID NOT IN (
+		SELECT post_id
+		FROM {$wpdb->postmeta}
+		WHERE meta_key = 'relevanssi_exclure_page'
+		AND meta_value = '1'
+	) ";
+	$restriction['reason'] .= ' ACF relevanssi_exclure_page';
+	return $restriction;
+}
 
 
 
