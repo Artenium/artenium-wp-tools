@@ -214,9 +214,12 @@ final class Auto_WebP_Converter {
 
 	// NOM BRUT ENVOYÉ PAR BRICKS
 
-	// Clé du transient : utilisateur + slug du nom (identique pour le nom brut et le nom nettoyé par WordPress).
+	// Clé du transient : utilisateur + slug sans apostrophes (identique pour le nom brut et le nom nettoyé par WordPress).
 	private static function raw_key( string $filename ): string {
-		return 'awc_raw_' . md5( get_current_user_id() . self::slugify( pathinfo( $filename, PATHINFO_FILENAME ) ) );
+		$base = pathinfo( $filename, PATHINFO_FILENAME );
+		// WordPress supprime les apostrophes dans sanitize_file_name() : on fait pareil ici pour aligner les deux clés.
+		$base = str_replace( [ "'", "’", "`" ], '', $base );
+		return 'awc_raw_' . md5( get_current_user_id() . self::slugify( $base ) );
 	}
 
 	// Bricks envoie le nom brut avant l'upload : on le garde 10 minutes.
